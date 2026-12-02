@@ -1,0 +1,56 @@
+name: Build Fingerprint-Chromium (macOS Intel)
+
+on:
+  workflow_dispatch:
+    inputs:
+      fp_tag:
+        description: 'fingerprint-chromium 的版本号 Tag（如 148.0.7778.215）'
+        required: true
+        default: '148.0.7778.215'
+
+jobs:
+  build-x86_64:
+    runs-on: macos-15-intel
+    timeout-minutes: 360
+
+    steps:
+      - name: 清理磁盘空间（防止 Chromium 编译爆盘）
+        run: |
+          sudo rm -rf /Applications/Xcode_15*.app /Applications/Xcode_16*.app 2>/dev/null || true
+          brew cleanup --prune=all || true
+          df -h
+
+      - name: 拉取官方打包脚本
+        uses: actions/checkout@v4
+
+      - name: 替换为 fingerprint-chromium 源码
+        run: |
+          rm -rf ungoogled-chromium
+          git clone --depth 1 --branch "${{ inputs.fp_tag }}" https://github.com/adryfish/fingerprint-chromium.git ungoogled-chromium
+
+      - name: 安装编译依赖
+        run: |
+          brew install ninja quilt python@3.11 ccache
+
+      - name: 配置 ccache 缓存（防止超时后重头编译）
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: ccache-macos-intel-${{ inputs.fp_tag }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-macos-intel-${{ inputs.fp_tag }}-
+
+      - name: 编译并打包 Intel (.dmg)
+        env:
+          MACOS_AD_HOC_SIGNING: "1"
+          CCACHE_MAXSIZE: "10G"
+        run: |
+          chmod +x build.sh
+          ./build.sh --arch x86_64
+
+      - name: 上传安装包到 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fingerprint-chromium-${{ inputs.fp_tag }}-macos-x86_64
+          path: build/*.dmg
+          retention-days: 14
