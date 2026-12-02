@@ -18,11 +18,19 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: 清理磁盘空间（防止 Chromium 编译爆盘）
+      - name: 清理多余的 Xcode 与缓存（保留当前激活的 Xcode）
         run: |
-          sudo rm -rf /Applications/Xcode_15*.app /Applications/Xcode_16*.app 2>/dev/null || true
-          brew cleanup --prune=all || true
-          df -h
+           ACTIVE_XCODE=$(xcode-select -p | sed 's|/Contents/Developer||')
+           echo "保留激活的 Xcode: $ACTIVE_XCODE"
+           for app in /Applications/Xcode*.app; do
+             if [ "$app" != "$ACTIVE_XCODE" ] && [ "$app" != "/Applications/Xcode.app" ]; then
+               echo "删除多余版本: $app"
+               sudo rm -rf "$app"
+             fi
+           done
+           brew cleanup --prune=all || true
+           xcodebuild -version
+           df -h
 
       - name: 拉取官方打包脚本
         uses: actions/checkout@v4
