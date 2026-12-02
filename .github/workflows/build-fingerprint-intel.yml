@@ -7,6 +7,10 @@ on:
         description: 'fingerprint-chromium 的版本号 Tag（如 148.0.7778.215）'
         required: true
         default: '148.0.7778.215'
+      macos_tag:
+        description: 'ungoogled-chromium-macos 对应的 Tag（如 148.0.7778.215）'
+        required: true
+        default: '148.0.7778.215'
 
 jobs:
   build-x86_64:
@@ -22,6 +26,8 @@ jobs:
 
       - name: 拉取官方打包脚本
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.macos_tag }}
 
       - name: 替换为 fingerprint-chromium 源码
         run: |
