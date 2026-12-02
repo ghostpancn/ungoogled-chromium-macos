@@ -14,23 +14,23 @@ on:
 
 jobs:
   build-x86_64:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 360
 
     steps:
       - name: 清理多余的 Xcode 与缓存（保留当前激活的 Xcode）
         run: |
-           ACTIVE_XCODE=$(xcode-select -p | sed 's|/Contents/Developer||')
-           echo "保留激活的 Xcode: $ACTIVE_XCODE"
-           for app in /Applications/Xcode*.app; do
-             if [ "$app" != "$ACTIVE_XCODE" ] && [ "$app" != "/Applications/Xcode.app" ]; then
-               echo "删除多余版本: $app"
-               sudo rm -rf "$app"
-             fi
-           done
-           brew cleanup --prune=all || true
-           xcodebuild -version
-           df -h
+          ACTIVE_XCODE=$(xcode-select -p | sed 's|/Contents/Developer||')
+          echo "保留激活的 Xcode: $ACTIVE_XCODE"
+          for app in /Applications/Xcode*.app; do
+            if [ "$app" != "$ACTIVE_XCODE" ] && [ "$app" != "/Applications/Xcode.app" ]; then
+              echo "删除多余版本: $app"
+              sudo rm -rf "$app"
+            fi
+          done
+          brew cleanup --prune=all || true
+          xcodebuild -version
+          df -h
 
       - name: 拉取官方打包脚本
         uses: actions/checkout@v4
@@ -45,25 +45,29 @@ jobs:
 
       - name: 安装编译依赖
         run: |
-          brew install quilt ccache
-              python3 --version
-              ninja --version
+          brew install quilt ccache coreutils
+          python3 --version
+          ninja --version
 
-      - name: 配置 ccache 缓存（防止超时后重头编译）
+      - name: 配置 ccache 缓存
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/ccache
-          key: ccache-macos-intel-${{ inputs.fp_tag }}-${{ github.run_id }}
+          key: ccache-macos-x64-${{ inputs.fp_tag }}-${{ github.run_id }}
           restore-keys: |
-            ccache-macos-intel-${{ inputs.fp_tag }}-
+            ccache-macos-x64-${{ inputs.fp_tag }}-
 
-      - name: 编译并打包 Intel (.dmg)
+      - name: 交叉编译并打包 Intel (.dmg)（5小时软超时保护）
         env:
           MACOS_AD_HOC_SIGNING: "1"
-          CCACHE_MAXSIZE: "10G"
+          CCACHE_MAXSIZE: "8G"
+          CCACHE_COMPRESSION: "true"
         run: |
+          echo 'cc_wrapper="ccache"' >> flags.macos.gn
           chmod +x build.sh
-          ./build.sh -d x86_64
+          # 运行满 300 分钟（5小时）主动退出（返回码 124），确保后续步骤能保存 ccache 缓存
+          gtimeout 300m ./build.sh -d x86_64 || [ $? -eq 124 ]
+          ccache -s
 
       - name: 上传安装包到 Artifacts
         uses: actions/upload-artifact@v4
@@ -71,3 +75,4 @@ jobs:
           name: fingerprint-chromium-${{ inputs.fp_tag }}-macos-x86_64
           path: build/*.dmg
           retention-days: 14
+          if-no-files-found: warn
