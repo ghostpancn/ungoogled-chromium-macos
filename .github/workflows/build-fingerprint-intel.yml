@@ -30,7 +30,9 @@ jobs:
 
       - name: 安装编译依赖
         run: |
-          brew install ninja quilt python@3.11 ccache
+          brew install quilt ccache
+              python3 --version
+              ninja --version
 
       - name: 配置 ccache 缓存（防止超时后重头编译）
         uses: actions/cache@v4
