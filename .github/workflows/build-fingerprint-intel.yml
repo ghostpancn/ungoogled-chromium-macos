@@ -60,13 +60,14 @@ jobs:
       - name: 交叉编译并打包 Intel (.dmg)（5小时软超时保护）
         env:
           MACOS_AD_HOC_SIGNING: "1"
-          CCACHE_MAXSIZE: "8G"
+          CCACHE_MAXSIZE: "10G"
           CCACHE_COMPRESSION: "true"
         run: |
           echo 'cc_wrapper="ccache"' >> flags.macos.gn
           chmod +x build.sh
-          # 运行满 300 分钟（5小时）主动退出（返回码 124），确保后续步骤能保存 ccache 缓存
-          gtimeout 300m ./build.sh -d x86_64 || [ $? -eq 124 ]
+          ccache -z
+          # 运行满 320 分钟（5小时）主动退出（返回码 124），确保后续步骤能保存 ccache 缓存
+          gtimeout 320m ./build.sh -d x86_64 || [ $? -eq 124 ]
           ccache -s
 
       - name: 上传安装包到 Artifacts
