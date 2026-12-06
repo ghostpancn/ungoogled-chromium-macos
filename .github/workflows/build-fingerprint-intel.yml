@@ -56,9 +56,6 @@ jobs:
           set -eux
           mkdir -p build/download_cache
           ./retrieve_and_unpack_resource.sh -d -g x86_64
-          ./retrieve_and_unpack_resource.sh -p x86_64
-          # 解压后立即删除下载缓存释放磁盘空间
-          rm -rf build/download_cache
 
           mkdir -p build/src/out/Default
           python3 ungoogled-chromium/utils/prune_binaries.py build/src ungoogled-chromium/pruning.list
@@ -70,6 +67,13 @@ jobs:
           target_cpu = "x64"
           cc_wrapper = "ccache"
           EOF
+
+          # 必须在 prune_binaries.py 之后再解压平台工具链（llvm/rust/node），否则会被清理掉
+          mkdir -p build/src/third_party/llvm-build/Release+Asserts
+          mkdir -p build/src/third_party/rust-toolchain/bin
+          ./retrieve_and_unpack_resource.sh -p x86_64
+          # 解压完成后立即删除下载缓存释放磁盘空间
+          rm -rf build/download_cache
 
           cd build/src
           ./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-generate-buildfiles
