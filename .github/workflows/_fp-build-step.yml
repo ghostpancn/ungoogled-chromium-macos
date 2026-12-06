@@ -1,0 +1,143 @@
+name: Fingerprint-Chromium Build Step (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      fp_tag:
+        required: true
+        type: string
+      use_ccache:
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      status:
+        description: "running 或 finished"
+        value: ${{ jobs.compile.outputs.status }}
+
+jobs:
+  compile:
+    runs-on: macos-26
+    timeout-minutes: 360
+    outputs:
+      status: ${{ steps.ninja.outputs.status }}
+
+    steps:
+      - name: 记录开始时间、关闭 Spotlight 并清理多余 Xcode
+        run: |
+          date +%s > "$RUNNER_TEMP/job_start.txt"
+          sudo mdutil -a -i off || true
+          ACTIVE_XCODE=$(xcode-select -p | sed 's|/Contents/Developer||')
+          for app in /Applications/Xcode*.app; do
+            if [ "$app" != "$ACTIVE_XCODE" ] && [ "$app" != "/Applications/Xcode.app" ]; then
+              sudo rm -rf "$app"
+            fi
+          done
+          brew cleanup --prune=all || true
+          df -h
+
+      - name: 安装依赖
+        run: |
+          brew install coreutils zstd ccache
+          ninja --version
+
+      - name: 下载上一阶段的编译状态
+        uses: actions/download-artifact@v4
+        with:
+          name: fp-build-state-${{ inputs.fp_tag }}
+          path: .
+
+      - name: 解压编译状态并释放压缩包磁盘空间
+        run: |
+          mkdir -p build
+          zstd -d -T0 -c build_src.tar.zst | tar -C build -xf -
+          rm -f build_src.tar.zst
+          df -h
+
+      - name: 恢复历史 ccache 缓存（仅首次接力复用）
+        if: inputs.use_ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Library/Caches/ccache
+          key: ccache-macos-x64-${{ inputs.fp_tag }}-reuse
+          restore-keys: |
+            ccache-macos-x64-${{ inputs.fp_tag }}-
+
+      - name: 继续 Ninja 增量编译（动态预留 55 分钟给打包上传）
+        id: ninja
+        run: |
+          JOB_START=$(cat "$RUNNER_TEMP/job_start.txt")
+          NOW=$(date +%s)
+          # 360 分钟总限制，预留 55 分钟用于 zstd 打包和上传 Artifact
+          REMAINING=$(( 305*60 - (NOW - JOB_START) ))
+          echo "本次剩余可编译时间: ${REMAINING}s"
+
+          if [ "${{ inputs.use_ccache }}" = "true" ]; then
+            unset CCACHE_DISABLE
+            export CCACHE_MAXSIZE="10G"
+            export CCACHE_COMPRESSION="true"
+            ccache -z
+          else
+            export CCACHE_DISABLE=1
+          fi
+
+          echo "status=running" >> "$GITHUB_OUTPUT"
+          cd build/src
+
+          set +e
+          gtimeout -k 5m -s SIGINT "${REMAINING}s" ninja -C out/Default chrome chromedriver
+          EXIT_CODE=$?
+          set -e
+
+          if [ "${{ inputs.use_ccache }}" = "true" ]; then
+            ccache -s || true
+          fi
+
+          if [ "$EXIT_CODE" -eq 0 ]; then
+            echo "编译全部完成！"
+            echo "status=finished" >> "$GITHUB_OUTPUT"
+          elif [ "$EXIT_CODE" -eq 124 ]; then
+            echo "达到安全时间上限，已优雅中断 Ninja，准备保存断点..."
+          else
+            echo "Ninja 编译出错，退出码: $EXIT_CODE"
+            exit "$EXIT_CODE"
+          fi
+
+      - name: 未完成 -> 打包当前进度（覆盖同一 Artifact 省空间）
+        if: steps.ninja.outputs.status == 'running'
+        run: |
+          sync
+          tar -C build -cf - src | zstd -9 -T0 -o build_src.tar.zst
+          ls -lh build_src.tar.zst
+          df -h
+
+      - name: 上传断点状态给下一个 Job
+        if: steps.ninja.outputs.status == 'running'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fp-build-state-${{ inputs.fp_tag }}
+          path: build_src.tar.zst
+          retention-days: 1
+          overwrite: true
+
+      - name: 已完成 -> Ad-hoc 签名并打包 .dmg
+        if: steps.ninja.outputs.status == 'finished'
+        run: |
+          cd build/src
+          xattr -cs out/Default/Chromium.app
+          codesign --force --deep --sign - out/Default/Chromium.app
+          chrome/installer/mac/pkg-dmg \
+            --sourcefile --source out/Default/Chromium.app \
+            --target "$GITHUB_WORKSPACE/build/fingerprint-chromium-${{ inputs.fp_tag }}-macos-x86_64.dmg" \
+            --volname Chromium --symlink /Applications:/Applications \
+            --format UDBZ --verbosity 2
+          ls -lh "$GITHUB_WORKSPACE/build/"*.dmg
+
+      - name: 上传最终安装包到 Artifacts
+        if: steps.ninja.outputs.status == 'finished'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fingerprint-chromium-${{ inputs.fp_tag }}-macos-x86_64
+          path: build/*.dmg
+          retention-days: 14
+          if-no-files-found: error

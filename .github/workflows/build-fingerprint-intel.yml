@@ -13,13 +13,15 @@ on:
         default: '148.0.7778.215-1.1'
 
 jobs:
-  build-x86_64:
+  prepare:
+    name: 0. 准备源码与生成构建配置
     runs-on: macos-26
-    timeout-minutes: 360
+    timeout-minutes: 120
 
     steps:
-      - name: 清理多余的 Xcode 与缓存（保留当前激活的 Xcode）
+      - name: 关闭 Spotlight 并清理多余 Xcode
         run: |
+          sudo mdutil -a -i off || true
           ACTIVE_XCODE=$(xcode-select -p | sed 's|/Contents/Developer||')
           echo "保留激活的 Xcode: $ACTIVE_XCODE"
           for app in /Applications/Xcode*.app; do
@@ -43,37 +45,91 @@ jobs:
           rm -rf ungoogled-chromium
           git clone --depth 1 --branch "${{ inputs.fp_tag }}" https://github.com/adryfish/fingerprint-chromium.git ungoogled-chromium
 
-      - name: 安装编译依赖
+      - name: 安装依赖
         run: |
-          brew install quilt ccache coreutils
+          brew install quilt coreutils zstd
           python3 --version
           ninja --version
 
-      - name: 配置 ccache 缓存
-        uses: actions/cache@v4
-        with:
-          path: ~/Library/Caches/ccache
-          key: ccache-macos-x64-${{ inputs.fp_tag }}-${{ github.run_id }}
-          restore-keys: |
-            ccache-macos-x64-${{ inputs.fp_tag }}-
-
-      - name: 交叉编译并打包 Intel (.dmg)（5小时软超时保护）
-        env:
-          MACOS_AD_HOC_SIGNING: "1"
-          CCACHE_MAXSIZE: "10G"
-          CCACHE_COMPRESSION: "true"
+      - name: 下载解压源码、打 Patch、编译 gn/bindgen 并生成 args.gn
         run: |
-          echo 'cc_wrapper="ccache"' >> flags.macos.gn
-          chmod +x build.sh
-          ccache -z
-          # 运行满 320 分钟（5小时）主动退出（返回码 124），确保后续步骤能保存 ccache 缓存
-          gtimeout 320m ./build.sh -d x86_64 || [ $? -eq 124 ]
-          ccache -s
+          set -eux
+          mkdir -p build/download_cache
+          ./retrieve_and_unpack_resource.sh -d -g x86_64
+          ./retrieve_and_unpack_resource.sh -p x86_64
+          # 解压后立即删除下载缓存释放磁盘空间
+          rm -rf build/download_cache
 
-      - name: 上传安装包到 Artifacts
+          mkdir -p build/src/out/Default
+          python3 ungoogled-chromium/utils/prune_binaries.py build/src ungoogled-chromium/pruning.list
+          python3 ungoogled-chromium/utils/patches.py apply build/src ungoogled-chromium/patches patches
+          python3 ungoogled-chromium/utils/domain_substitution.py apply -r ungoogled-chromium/domain_regex.list -f ungoogled-chromium/domain_substitution.list build/src
+
+          cat ungoogled-chromium/flags.gn flags.macos.gn > build/src/out/Default/args.gn
+          cat <<'EOF' >> build/src/out/Default/args.gn
+          target_cpu = "x64"
+          cc_wrapper = "ccache"
+          EOF
+
+          cd build/src
+          ./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-generate-buildfiles
+          ./tools/rust/build_bindgen.py --skip-test
+          ./out/Default/gn gen out/Default --fail-on-unused-args
+
+      - name: 打包初始源码与构建目录
+        run: |
+          sync
+          tar -C build -cf - src | zstd -9 -T0 -o build_src.tar.zst
+          ls -lh build_src.tar.zst
+
+      - name: 上传初始构建状态
         uses: actions/upload-artifact@v4
         with:
-          name: fingerprint-chromium-${{ inputs.fp_tag }}-macos-x86_64
-          path: build/*.dmg
-          retention-days: 14
-          if-no-files-found: warn
+          name: fp-build-state-${{ inputs.fp_tag }}
+          path: build_src.tar.zst
+          retention-days: 1
+          overwrite: true
+
+  build_1:
+    name: 1. 接力编译 #1（复用历史 ccache）
+    needs: prepare
+    uses: ./.github/workflows/_fp-build-step.yml
+    with:
+      fp_tag: ${{ inputs.fp_tag }}
+      use_ccache: true
+
+  build_2:
+    name: 2. 接力编译 #2
+    needs: build_1
+    if: needs.build_1.outputs.status == 'running'
+    uses: ./.github/workflows/_fp-build-step.yml
+    with:
+      fp_tag: ${{ inputs.fp_tag }}
+      use_ccache: false
+
+  build_3:
+    name: 3. 接力编译 #3
+    needs: build_2
+    if: needs.build_2.outputs.status == 'running'
+    uses: ./.github/workflows/_fp-build-step.yml
+    with:
+      fp_tag: ${{ inputs.fp_tag }}
+      use_ccache: false
+
+  build_4:
+    name: 4. 接力编译 #4
+    needs: build_3
+    if: needs.build_3.outputs.status == 'running'
+    uses: ./.github/workflows/_fp-build-step.yml
+    with:
+      fp_tag: ${{ inputs.fp_tag }}
+      use_ccache: false
+
+  build_5:
+    name: 5. 接力编译 #5
+    needs: build_4
+    if: needs.build_4.outputs.status == 'running'
+    uses: ./.github/workflows/_fp-build-step.yml
+    with:
+      fp_tag: ${{ inputs.fp_tag }}
+      use_ccache: false
