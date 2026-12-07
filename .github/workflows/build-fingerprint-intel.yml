@@ -11,10 +11,19 @@ on:
         description: 'ungoogled-chromium-macos 对应的 Tag（如 148.0.7778.215-1.1）'
         required: true
         default: '148.0.7778.215-1.1'
+      resume_run_id:
+        description: '可选：从指定历史 Run ID 断点续传（如 47670641290；留空则全新构建）'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   prepare:
     name: 0. 准备源码与生成构建配置
+    if: inputs.resume_run_id == ''
     runs-on: macos-26
     timeout-minutes: 120
 
@@ -95,12 +104,14 @@ jobs:
           overwrite: true
 
   build_1:
-    name: 1. 接力编译 #1（复用历史 ccache）
+    name: 1. 接力编译 #1
     needs: prepare
+    if: ${{ !failure() && !cancelled() && (needs.prepare.result == 'success' || (needs.prepare.result == 'skipped' && inputs.resume_run_id != '')) }}
     uses: ./.github/workflows/_fp-build-step.yml
     with:
       fp_tag: ${{ inputs.fp_tag }}
-      use_ccache: true
+      use_ccache: ${{ inputs.resume_run_id == '' }}
+      source_run_id: ${{ inputs.resume_run_id }}
 
   build_2:
     name: 2. 接力编译 #2
@@ -133,6 +144,33 @@ jobs:
     name: 5. 接力编译 #5
     needs: build_4
     if: needs.build_4.outputs.status == 'running'
+    uses: ./.github/workflows/_fp-build-step.yml
+    with:
+      fp_tag: ${{ inputs.fp_tag }}
+      use_ccache: false
+
+  build_6:
+    name: 6. 接力编译 #6
+    needs: build_5
+    if: needs.build_5.outputs.status == 'running'
+    uses: ./.github/workflows/_fp-build-step.yml
+    with:
+      fp_tag: ${{ inputs.fp_tag }}
+      use_ccache: false
+
+  build_7:
+    name: 7. 接力编译 #7
+    needs: build_6
+    if: needs.build_6.outputs.status == 'running'
+    uses: ./.github/workflows/_fp-build-step.yml
+    with:
+      fp_tag: ${{ inputs.fp_tag }}
+      use_ccache: false
+
+  build_8:
+    name: 8. 接力编译 #8
+    needs: build_7
+    if: needs.build_7.outputs.status == 'running'
     uses: ./.github/workflows/_fp-build-step.yml
     with:
       fp_tag: ${{ inputs.fp_tag }}

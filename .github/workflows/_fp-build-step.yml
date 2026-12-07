@@ -10,10 +10,18 @@ on:
         required: false
         type: boolean
         default: false
+      source_run_id:
+        required: false
+        type: string
+        default: ''
     outputs:
       status:
         description: "running 或 finished"
         value: ${{ jobs.compile.outputs.status }}
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   compile:
@@ -41,7 +49,17 @@ jobs:
           brew install coreutils zstd ccache
           ninja --version
 
-      - name: 下载上一阶段的编译状态
+      - name: 从历史 Run 下载断点状态
+        if: inputs.source_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: fp-build-state-${{ inputs.fp_tag }}
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: .
+
+      - name: 从当前 Run 下载上一阶段的编译状态
+        if: inputs.source_run_id == ''
         uses: actions/download-artifact@v4
         with:
           name: fp-build-state-${{ inputs.fp_tag }}
@@ -54,7 +72,7 @@ jobs:
           rm -f build_src.tar.zst
           df -h
 
-      - name: 恢复历史 ccache 缓存（仅首次接力复用）
+      - name: 恢复历史 ccache 缓存（仅全新构建的首次接力复用）
         if: inputs.use_ccache
         uses: actions/cache/restore@v4
         with:
@@ -63,13 +81,13 @@ jobs:
           restore-keys: |
             ccache-macos-x64-${{ inputs.fp_tag }}-
 
-      - name: 继续 Ninja 增量编译（动态预留 55 分钟给打包上传）
+      - name: 继续 Ninja 增量编译（-j 2 防止 7GB 内存 Swap，预留 25 分钟打包上传）
         id: ninja
         run: |
           JOB_START=$(cat "$RUNNER_TEMP/job_start.txt")
           NOW=$(date +%s)
-          # 360 分钟总限制，预留 55 分钟用于 zstd 打包和上传 Artifact
-          REMAINING=$(( 305*60 - (NOW - JOB_START) ))
+          # 360 分钟总限制，实测打包+上传约 11 分钟，预留 25 分钟缓冲
+          REMAINING=$(( 335*60 - (NOW - JOB_START) ))
           echo "本次剩余可编译时间: ${REMAINING}s"
 
           if [ "${{ inputs.use_ccache }}" = "true" ]; then
@@ -85,7 +103,8 @@ jobs:
           cd build/src
 
           set +e
-          gtimeout -k 5m -s SIGINT "${REMAINING}s" ninja -C out/Default chrome chromedriver
+          # 限制并发为 2，避免 7GB RAM 的 macos-26 在编译 Blink 时因默认 5 并发触发 Swap 抖动
+          gtimeout -k 5m -s SIGINT "${REMAINING}s" ninja -j 2 -C out/Default chrome chromedriver
           EXIT_CODE=$?
           set -e
 
