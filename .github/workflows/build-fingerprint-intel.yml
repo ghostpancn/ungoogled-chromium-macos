@@ -116,7 +116,7 @@ jobs:
   build_2:
     name: 2. 接力编译 #2
     needs: build_1
-    if: needs.build_1.outputs.status == 'running'
+    if: ${{ !failure() && !cancelled() && needs.build_1.result == 'success' && needs.build_1.outputs.status == 'running' }}
     uses: ./.github/workflows/_fp-build-step.yml
     with:
       fp_tag: ${{ inputs.fp_tag }}
@@ -125,7 +125,7 @@ jobs:
   build_3:
     name: 3. 接力编译 #3
     needs: build_2
-    if: needs.build_2.outputs.status == 'running'
+    if: ${{ !failure() && !cancelled() && needs.build_2.result == 'success' && needs.build_2.outputs.status == 'running' }}
     uses: ./.github/workflows/_fp-build-step.yml
     with:
       fp_tag: ${{ inputs.fp_tag }}
@@ -134,7 +134,7 @@ jobs:
   build_4:
     name: 4. 接力编译 #4
     needs: build_3
-    if: needs.build_3.outputs.status == 'running'
+    if: ${{ !failure() && !cancelled() && needs.build_3.result == 'success' && needs.build_3.outputs.status == 'running' }}
     uses: ./.github/workflows/_fp-build-step.yml
     with:
       fp_tag: ${{ inputs.fp_tag }}
@@ -143,7 +143,7 @@ jobs:
   build_5:
     name: 5. 接力编译 #5
     needs: build_4
-    if: needs.build_4.outputs.status == 'running'
+    if: ${{ !failure() && !cancelled() && needs.build_4.result == 'success' && needs.build_4.outputs.status == 'running' }}
     uses: ./.github/workflows/_fp-build-step.yml
     with:
       fp_tag: ${{ inputs.fp_tag }}
@@ -152,7 +152,7 @@ jobs:
   build_6:
     name: 6. 接力编译 #6
     needs: build_5
-    if: needs.build_5.outputs.status == 'running'
+    if: ${{ !failure() && !cancelled() && needs.build_5.result == 'success' && needs.build_5.outputs.status == 'running' }}
     uses: ./.github/workflows/_fp-build-step.yml
     with:
       fp_tag: ${{ inputs.fp_tag }}
@@ -161,7 +161,7 @@ jobs:
   build_7:
     name: 7. 接力编译 #7
     needs: build_6
-    if: needs.build_6.outputs.status == 'running'
+    if: ${{ !failure() && !cancelled() && needs.build_6.result == 'success' && needs.build_6.outputs.status == 'running' }}
     uses: ./.github/workflows/_fp-build-step.yml
     with:
       fp_tag: ${{ inputs.fp_tag }}
@@ -170,7 +170,7 @@ jobs:
   build_8:
     name: 8. 接力编译 #8
     needs: build_7
-    if: needs.build_7.outputs.status == 'running'
+    if: ${{ !failure() && !cancelled() && needs.build_7.result == 'success' && needs.build_7.outputs.status == 'running' }}
     uses: ./.github/workflows/_fp-build-step.yml
     with:
       fp_tag: ${{ inputs.fp_tag }}
